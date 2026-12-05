@@ -1,0 +1,6 @@
+{
+  "name": "Eclipse Edit",
+  "description": "Editor profissional de vídeo e foto PWA 100% gratuito com timeline multipista, keyframes, curvas de velocidade, áudio 8D e exportação até 4K sem marca d'água.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

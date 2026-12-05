@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#050508"/>
+  <defs>
+    <linearGradient id="eclipseGoldPurple" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="50%" stop-color="#D97706"/>
+      <stop offset="100%" stop-color="#9333EA"/>
+    </linearGradient>
+    <linearGradient id="innerGlow" x1="160" y1="160" x2="352" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#9333EA" stop-opacity="0.16"/>
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="148" fill="url(#innerGlow)"/>
+  <circle cx="256" cy="256" r="138" stroke="url(#eclipseGoldPurple)" stroke-width="26"/>
+  <circle cx="288" cy="242" r="102" fill="#050508"/>
+  <path d="M220 202L318 256L220 310V202Z" fill="url(#eclipseGoldPurple)"/>
+</svg>
