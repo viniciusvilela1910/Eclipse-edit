@@ -6,6 +6,8 @@ import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import type {
+  AdminAnnouncement,
+  AdminExclusivePreset,
   CollabParticipant,
   CollabRole,
   MediaAsset,
@@ -48,10 +50,10 @@ function getEnvPasscode(): string {
 }
 
 function isAdminConfigured(): { configured: boolean; mode: 'env' | 'claimed' | 'bootstrap' } {
-  if (getEnvPasscode().length > 0) return { configured: true, mode: 'env' };
   if (state.adminSecurity.passcodeHash && state.adminSecurity.passcodeSalt) {
     return { configured: true, mode: 'claimed' };
   }
+  if (getEnvPasscode().length > 0) return { configured: true, mode: 'env' };
   return { configured: false, mode: 'bootstrap' };
 }
 
@@ -156,9 +158,12 @@ async function startServer() {
     res.json({ ok: true, uptimeMs: Date.now() - STARTED_AT });
   });
 
-  // Public Feature Flags
+  // Public Feature Flags & ADM Published Site Config
   app.get('/api/config/public', (_req, res) => {
-    res.json({ featureFlags: state.featureFlags });
+    res.json({
+      featureFlags: state.featureFlags,
+      siteConfig: state.adminSiteConfig,
+    });
   });
 
   // Telemetry Events
@@ -753,8 +758,8 @@ async function startServer() {
       res.status(409).json({ error: 'A senha administrativa já foi configurada.' });
       return;
     }
-    const passcode = String(req.body?.passcode || '');
-    if (passcode.trim().length < 4) {
+    const passcode = String(req.body?.passcode || '').trim();
+    if (passcode.length < 4) {
       res.status(400).json({ error: 'A senha precisa ter pelo menos 4 caracteres.' });
       return;
     }
@@ -804,18 +809,18 @@ async function startServer() {
       entry = { count: 0, windowStart: now, lockedUntil: 0 };
     }
 
-    const passcode = String(req.body?.passcode || '');
+    const passcode = String(req.body?.passcode || '').trim();
     const envPass = getEnvPasscode();
     let valid = false;
 
-    if (envPass.length > 0) {
-      valid = verifyConstantTimeString(passcode, envPass);
-    } else if (state.adminSecurity.passcodeHash && state.adminSecurity.passcodeSalt) {
+    if (state.adminSecurity.passcodeHash && state.adminSecurity.passcodeSalt) {
       valid = verifyPasscodeHash(
         passcode,
         state.adminSecurity.passcodeHash,
         state.adminSecurity.passcodeSalt
       );
+    } else if (envPass.length > 0) {
+      valid = verifyConstantTimeString(passcode, envPass);
     }
 
     if (!valid) {
@@ -926,6 +931,7 @@ async function startServer() {
       },
       telemetry: state.telemetry,
       featureFlags: state.featureFlags,
+      siteConfig: state.adminSiteConfig,
       projects: projectsList,
       users: Array.from(usersMap.values()),
       bannedParticipants: state.bannedParticipants,
@@ -935,9 +941,117 @@ async function startServer() {
       securitySettings: {
         maxAttempts: state.adminSecurity.maxAttempts,
         lockoutMinutes: state.adminSecurity.lockoutMinutes,
-        envOverrideActive: getEnvPasscode().length > 0,
+        envOverrideActive:
+          !(state.adminSecurity.passcodeHash && state.adminSecurity.passcodeSalt) &&
+          getEnvPasscode().length > 0,
       },
     });
+  });
+
+  // Update ADM Site Content (Official Badge, Announcements, Exclusive Presets)
+  app.post('/api/admin/site-content', requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as {
+      action?: string;
+      officialAdmBadge?: boolean;
+      announcement?: Partial<AdminAnnouncement>;
+      announcementId?: string;
+      preset?: Partial<AdminExclusivePreset>;
+      presetId?: string;
+      active?: boolean;
+    };
+
+    if (typeof body.officialAdmBadge === 'boolean') {
+      state.adminSiteConfig.officialAdmBadge = body.officialAdmBadge;
+    }
+
+    if (body.action === 'add-announcement' && body.announcement) {
+      const title = String(body.announcement.title || '').trim().slice(0, 80);
+      const message = String(body.announcement.message || '').trim().slice(0, 320);
+      const kind = body.announcement.kind === 'aviso' ? 'aviso' : 'novidade';
+      if (!title || !message) {
+        res.status(400).json({ error: 'Informe título e mensagem do aviso.' });
+        return;
+      }
+      const created: AdminAnnouncement = {
+        id: `ann_${crypto.randomBytes(5).toString('hex')}`,
+        title,
+        message,
+        kind,
+        createdAt: Date.now(),
+        active: true,
+      };
+      state.adminSiteConfig.announcements.unshift(created);
+    } else if (body.action === 'toggle-announcement' && typeof body.announcementId === 'string') {
+      const target = state.adminSiteConfig.announcements.find((a) => a.id === body.announcementId);
+      if (target) {
+        target.active = typeof body.active === 'boolean' ? body.active : !target.active;
+      }
+    } else if (body.action === 'delete-announcement' && typeof body.announcementId === 'string') {
+      state.adminSiteConfig.announcements = state.adminSiteConfig.announcements.filter(
+        (a) => a.id !== body.announcementId
+      );
+    } else if (body.action === 'add-preset' && body.preset) {
+      const name = String(body.preset.name || '').trim().slice(0, 60);
+      const description = String(body.preset.description || '').trim().slice(0, 140);
+      const badge = String(body.preset.badge || 'ADM 67').trim().slice(0, 24) || 'ADM 67';
+      if (!name) {
+        res.status(400).json({ error: 'Informe o nome do preset exclusivo.' });
+        return;
+      }
+      const rawColor = body.preset.color || ({} as Partial<AdminExclusivePreset['color']>);
+      const clampNum = (v: unknown, min: number, max: number, def: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+
+      const createdPreset: AdminExclusivePreset = {
+        id: `adm_pre_${crypto.randomBytes(5).toString('hex')}`,
+        name,
+        description: description || 'Preset exclusivo publicado pela Central ADM 67',
+        badge,
+        ratio:
+          body.preset.ratio === '16:9' ||
+          body.preset.ratio === '1:1' ||
+          body.preset.ratio === '4:5' ||
+          body.preset.ratio === '2.35:1'
+            ? body.preset.ratio
+            : '9:16',
+        color: {
+          preset: String(rawColor.preset || name).slice(0, 40),
+          brightness: clampNum(rawColor.brightness, -100, 100, 8),
+          contrast: clampNum(rawColor.contrast, -100, 100, 22),
+          saturation: clampNum(rawColor.saturation, -100, 100, 24),
+          exposure: clampNum(rawColor.exposure, -100, 100, 4),
+          sharpness: clampNum(rawColor.sharpness, 0, 100, 26),
+          highlights: clampNum(rawColor.highlights, -100, 100, -8),
+          shadows: clampNum(rawColor.shadows, -100, 100, 10),
+          temperature: clampNum(rawColor.temperature, -100, 100, 10),
+          hue: clampNum(rawColor.hue, -180, 180, 0),
+          vignette: clampNum(rawColor.vignette, 0, 100, 20),
+          grain: clampNum(rawColor.grain, 0, 100, 0),
+          hslShadowsHue: clampNum(rawColor.hslShadowsHue, 0, 360, 200),
+          hslShadowsSat: clampNum(rawColor.hslShadowsSat, 0, 100, 0),
+          hslMidHue: clampNum(rawColor.hslMidHue, 0, 360, 180),
+          hslMidSat: clampNum(rawColor.hslMidSat, 0, 100, 0),
+          hslHighHue: clampNum(rawColor.hslHighHue, 0, 360, 40),
+          hslHighSat: clampNum(rawColor.hslHighSat, 0, 100, 0),
+        },
+        createdAt: Date.now(),
+        active: true,
+      };
+      state.adminSiteConfig.exclusivePresets.unshift(createdPreset);
+    } else if (body.action === 'toggle-preset' && typeof body.presetId === 'string') {
+      const target = state.adminSiteConfig.exclusivePresets.find((p) => p.id === body.presetId);
+      if (target) {
+        target.active = typeof body.active === 'boolean' ? body.active : !target.active;
+      }
+    } else if (body.action === 'delete-preset' && typeof body.presetId === 'string') {
+      state.adminSiteConfig.exclusivePresets = state.adminSiteConfig.exclusivePresets.filter(
+        (p) => p.id !== body.presetId
+      );
+    }
+
+    saveServerState(state);
+    broadcastGlobal({ type: 'site-config:updated', siteConfig: state.adminSiteConfig });
+    res.json({ ok: true, siteConfig: state.adminSiteConfig });
   });
 
   // Update Feature Flags (broadcast live!)
@@ -1140,10 +1254,13 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const server = http.createServer(app);
+
   // ==================== VITE / STATIC SERVING ====================
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html'));
   if (isProd) {
     const distDir = path.resolve(process.cwd(), 'dist');
+    app.use('/Eclipse-edit', express.static(distDir));
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
@@ -1151,13 +1268,22 @@ async function startServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: [
+        {
+          name: 'attach-hmr-http-server',
+          config(cfg) {
+            cfg.server = cfg.server || {};
+            cfg.server.hmr = { server };
+          },
+        },
+      ],
+      server: {
+        middlewareMode: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
-
-  const server = http.createServer(app);
 
   // ==================== WEBSOCKET SERVER (/ws) ====================
   const wss = new WebSocketServer({ noServer: true });
@@ -1165,7 +1291,7 @@ async function startServer() {
   server.on('upgrade', (request, socket, head) => {
     const urlPath = (request.url || '').split('?')[0];
     if (urlPath !== '/ws') {
-      // Allow Vite middlewares / other handlers if not /ws
+      // Allow Vite HMR upgrade listener attached to `server` to handle non-/ws upgrades
       return;
     }
     wss.handleUpgrade(request, socket, head, (ws) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
 import {
   AdminAuthStatus,
   bootstrapAdminPasscode,
@@ -16,6 +16,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ onSuccess, onClo
   const [status, setStatus] = useState<AdminAuthStatus | null>(null);
   const [passcode, setPasscode] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ onSuccess, onClo
         if (active) setStatus(s);
       })
       .catch(() => {
-        if (active) setErrorMsg('Não foi possível conectar ao servidor administrativo.');
+        if (active) setErrorMsg('Não foi possível verificar o acesso administrativo.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -40,26 +41,27 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ onSuccess, onClo
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (!passcode.trim()) {
-      setErrorMsg('Digite a senha administrativa.');
+    const trimmed = passcode.trim();
+    if (!trimmed) {
+      setErrorMsg('Digite a senha para continuar.');
       return;
     }
 
     if (status?.mode === 'bootstrap') {
-      if (passcode.trim().length < 4) {
+      if (trimmed.length < 4) {
         setErrorMsg('A senha precisa ter pelo menos 4 caracteres.');
         return;
       }
-      if (passcode !== confirmPasscode) {
+      if (trimmed !== confirmPasscode.trim()) {
         setErrorMsg('As senhas digitadas não conferem.');
         return;
       }
       setSubmitting(true);
       try {
-        const res = await bootstrapAdminPasscode(passcode);
+        const res = await bootstrapAdminPasscode(trimmed);
         onSuccess(res.token);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Erro ao configurar senha.');
+        setErrorMsg(err instanceof Error ? err.message : 'Erro ao registrar senha.');
       } finally {
         setSubmitting(false);
       }
@@ -68,86 +70,97 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ onSuccess, onClo
 
     setSubmitting(true);
     try {
-      const res = await loginAdminPasscode(passcode);
+      const res = await loginAdminPasscode(trimmed);
       onSuccess(res.token);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Credencial inválida.');
+      setErrorMsg(err instanceof Error ? err.message : 'Senha incorreta.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
-      <div className="w-full max-w-sm rounded-3xl border border-[#F59E0B]/50 bg-[#120B24] p-6 space-y-5 shadow-[0_0_55px_rgba(245,158,11,0.22)] text-white">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#120D1D] p-5 space-y-4 shadow-2xl text-white">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#9333EA] flex items-center justify-center">
-              <Lock className="w-4 h-4 text-white" />
+            <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/10 flex items-center justify-center">
+              <Lock className="w-4 h-4 text-zinc-200" />
             </div>
             <div>
-              <h2 className="font-display text-base font-extrabold text-[#FBBF24]">
-                Acesso Administrativo
+              <h2 className="font-display text-sm font-bold text-white">
+                Verificação Restrita
               </h2>
-              <p className="text-[11px] text-zinc-400">Área restrita Eclipse Edit</p>
+              <p className="text-[11px] text-zinc-400">Digite a credencial de acesso</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-[#1B1035] text-zinc-300 hover:text-white cursor-pointer"
+            aria-label="Fechar"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {loading ? (
-          <div className="py-6 text-center text-xs text-zinc-400">Verificando segurança no servidor...</div>
+          <div className="py-5 text-center text-xs text-zinc-400">Verificando...</div>
         ) : (
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
             {status?.mode === 'bootstrap' && (
-              <div className="rounded-xl border border-[#F59E0B]/40 bg-[#1B1035] p-3 text-xs text-zinc-200 space-y-1">
-                <div className="font-bold text-[#FBBF24] flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" />
-                  Primeiro Acesso — Definir Senha Mestre
+              <div className="rounded-xl border border-white/10 bg-white/5 p-2.5 text-[11px] text-zinc-300 space-y-1">
+                <div className="font-bold text-white flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Configurar Senha Mestre
                 </div>
-                <p className="text-[11px] text-zinc-300">
-                  Cadastre sua senha administrativa pessoal para proteger este painel no servidor.
-                </p>
+                <p>Defina a senha inicial do modo administrativo.</p>
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-zinc-300">
-                {status?.mode === 'bootstrap' ? 'Nova senha administrativa' : 'Senha de administrador'}
-              </label>
+            <div className="space-y-1">
               <div className="relative">
-                <KeyRound className="w-4 h-4 text-[#F59E0B] absolute left-3 top-1/2 -translate-y-1/2" />
+                <KeyRound className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  type={showPass ? 'text' : 'password'}
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Senha"
                   autoFocus
-                  className="w-full min-h-[44px] rounded-xl border border-[#9333EA]/50 bg-[#0D071B] pl-9 pr-3 text-sm text-white focus:border-[#F59E0B] focus:outline-none"
+                  autoComplete="off"
+                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-black/40 pl-9 pr-10 text-sm text-white placeholder:text-zinc-500 focus:border-[#EF4444] focus:outline-none"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  aria-label={showPass ? 'Ocultar senha' : 'Mostrar senha'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
             {status?.mode === 'bootstrap' && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">Confirmar senha</label>
+              <div>
                 <input
-                  type="password"
+                  type={showPass ? 'text' : 'password'}
                   value={confirmPasscode}
                   onChange={(e) => setConfirmPasscode(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[44px] rounded-xl border border-[#9333EA]/50 bg-[#0D071B] px-3 text-sm text-white focus:border-[#F59E0B] focus:outline-none"
+                  placeholder="Confirmar senha"
+                  autoComplete="off"
+                  className="w-full min-h-[42px] rounded-xl border border-white/15 bg-black/40 px-3 text-sm text-white placeholder:text-zinc-500 focus:border-[#EF4444] focus:outline-none"
                 />
               </div>
             )}
 
             {errorMsg && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+              <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/15 px-3 py-2 text-xs text-red-200">
                 {errorMsg}
               </div>
             )}
@@ -155,13 +168,13 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({ onSuccess, onClo
             <button
               type="submit"
               disabled={submitting || status?.lockedOut}
-              className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#9333EA] text-white text-sm font-extrabold cursor-pointer disabled:opacity-50"
+              className="w-full min-h-[42px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/15 text-white text-xs font-bold tracking-wide cursor-pointer disabled:opacity-50 transition"
             >
               {submitting
                 ? 'Validando...'
                 : status?.mode === 'bootstrap'
-                ? 'Registrar Senha e Entrar'
-                : 'Entrar no Painel'}
+                ? 'Salvar e Entrar'
+                : 'Confirmar'}
             </button>
           </form>
         )}

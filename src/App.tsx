@@ -7,6 +7,8 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { StudioEditor } from './components/StudioEditor';
 import { BUILTIN_BACKGROUNDS } from './data/libraries';
 import {
+  AdminExclusivePreset,
+  AdminSiteConfig,
   AspectRatioId,
   CustomFont,
   CustomPreset,
@@ -18,6 +20,7 @@ import {
   ActiveCollabSession,
   DEFAULT_FEATURE_FLAGS,
   fetchPublicConfig,
+  loadLocalAdminSiteConfig,
   sendTelemetryEvent,
 } from './utils/collabClient';
 import {
@@ -49,8 +52,9 @@ export default function App() {
   const [customFonts, setCustomFonts] = useState<CustomFont[]>([]);
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
 
-  // Public feature flags & secret Admin session (strictly in React memory)
+  // Public feature flags, ADM published site config & secret Admin session (strictly in React memory)
   const [featureFlags, setFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
+  const [siteConfig, setSiteConfig] = useState<AdminSiteConfig>(() => loadLocalAdminSiteConfig());
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [showAdminAuth, setShowAdminAuth] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
@@ -74,7 +78,10 @@ export default function App() {
   // Hydrate drafts, media metadata, custom fonts, custom presets & public flags
   useEffect(() => {
     const init = async () => {
-      void fetchPublicConfig().then((cfg) => setFeatureFlags(cfg.featureFlags));
+      void fetchPublicConfig().then((cfg) => {
+        setFeatureFlags(cfg.featureFlags);
+        setSiteConfig(cfg.siteConfig);
+      });
       try {
         const [loadedDrafts, loadedMedia, loadedFonts, loadedPresets] = await Promise.all([
           listProjectDrafts(),
@@ -301,6 +308,55 @@ export default function App() {
     setCustomPresets((prev) => [preset, ...prev]);
   };
 
+  const handleLaunchExclusivePreset = async (preset: AdminExclusivePreset) => {
+    // Save into local CustomPresets if not already stored
+    if (!customPresets.some((p) => p.id === preset.id)) {
+      const savedPreset: CustomPreset = {
+        id: preset.id,
+        name: preset.name,
+        description: preset.description,
+        lightingSummary: preset.badge,
+        createdAt: preset.createdAt,
+        color: preset.color,
+      };
+      await saveCustomPreset(savedPreset);
+      setCustomPresets((prev) => [savedPreset, ...prev]);
+    }
+
+    // Create starter project with preset color grading and ratio
+    const bg = BUILTIN_BACKGROUNDS[2];
+    const nextAssets = new Map(assetsMap);
+    nextAssets.set(bg.id, {
+      id: bg.id,
+      name: bg.label,
+      kind: 'background',
+      mimeType: 'text/plain',
+      duration: 5,
+      bgStyle: bg.style,
+    });
+    const project = createEmptyProject(preset.name, preset.ratio);
+    project.clips = [
+      {
+        ...createBaseClip({
+          trackType: 'main',
+          assetId: bg.id,
+          name: `${preset.name} · Base`,
+          startTime: 0,
+          duration: 5,
+        }),
+        color: { ...preset.color },
+      },
+    ];
+    setAssetsMap(nextAssets);
+    setInitialCollabSession(null);
+    setUndoStack([]);
+    setRedoStack([]);
+    setActiveProject(project);
+    void saveProjectDraft(project).then(async () => {
+      setDrafts(await listProjectDrafts());
+    });
+  };
+
   const clearInviteParam = () => {
     setInviteTokenFromUrl(null);
     try {
@@ -345,10 +401,12 @@ export default function App() {
         <HomeStudio
           drafts={drafts}
           maintenanceMode={featureFlags.maintenanceMode}
+          siteConfig={siteConfig}
           onTriggerSecretAdmin={() => {
             if (adminToken) setShowAdminPanel(true);
             else setShowAdminAuth(true);
           }}
+          onLaunchExclusivePreset={(preset) => void handleLaunchExclusivePreset(preset)}
           onCreateProject={handleCreateProject}
           onOpenProject={(p) => {
             setInitialCollabSession(null);
@@ -407,12 +465,14 @@ export default function App() {
       {showAdminPanel && adminToken && (
         <AdminPanelModal
           token={adminToken}
+          localDraftsCount={drafts.length}
+          siteConfig={siteConfig}
+          onSiteConfigChanged={setSiteConfig}
           onFlagsChanged={setFeatureFlags}
-          onSessionInvalid={() => {
+          onExitAdmMode={() => {
             setAdminToken(null);
             setShowAdminPanel(false);
           }}
-          onClose={() => setShowAdminPanel(false)}
         />
       )}
 

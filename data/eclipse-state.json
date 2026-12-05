@@ -1,0 +1,36 @@
+{
+  "projects": {},
+  "invites": {},
+  "requests": {},
+  "reports": [],
+  "bannedParticipants": [],
+  "featureFlags": {
+    "smartPresetsEnabled": true,
+    "animatedMasksEnabled": true,
+    "advancedAudioEnabled": true,
+    "collaborationEnabled": true,
+    "export4KEnabled": true,
+    "maintenanceMode": false
+  },
+  "adminSiteConfig": {
+    "officialAdmBadge": false,
+    "announcements": [],
+    "exclusivePresets": []
+  },
+  "telemetry": {
+    "projectsCreated": 0,
+    "exportsCompleted": 0,
+    "smartPresetsApplied": 0,
+    "masksAnimated": 0,
+    "audioEdits": 0,
+    "collabJoins": 0,
+    "dailyActivity": {}
+  },
+  "adminSecurity": {
+    "passcodeHash": "4d0a7021a376b706f898e095ffafa415ad9779dde4853301a7efc86a61260f8635f034bcb7cbb7e9096ea65a5cc89e1ad9fa9e5f6eefd928f3321862429b11df",
+    "passcodeSalt": "a3bd04ce98c327aa12a20b5afad4e5e9",
+    "maxAttempts": 5,
+    "lockoutMinutes": 15
+  },
+  "adminSessions": {}
+}

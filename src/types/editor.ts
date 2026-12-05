@@ -479,3 +479,30 @@ export interface ExportSettings {
   bitrateTier: ExportBitrateTier;
   enhanceSharpness4K: boolean;
 }
+
+export interface AdminAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  kind: 'aviso' | 'novidade';
+  createdAt: number;
+  active: boolean;
+}
+
+export interface AdminExclusivePreset {
+  id: string;
+  name: string;
+  description: string;
+  badge: string;
+  ratio: AspectRatioId;
+  color: ColorGradingConfig;
+  createdAt: number;
+  active: boolean;
+}
+
+export interface AdminSiteConfig {
+  officialAdmBadge: boolean;
+  announcements: AdminAnnouncement[];
+  exclusivePresets: AdminExclusivePreset[];
+}
+

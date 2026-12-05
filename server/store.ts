@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AdminSiteConfig,
   CollabAccessRequest,
   CollabHistoryEntry,
   CollabInvite,
@@ -65,6 +66,7 @@ export interface ServerState {
   reports: CollabReport[];
   bannedParticipants: BannedParticipant[];
   featureFlags: FeatureFlags;
+  adminSiteConfig: AdminSiteConfig;
   telemetry: TelemetryStats;
   adminSecurity: AdminSecurityConfig;
   adminSessions: Record<string, StoredAdminSession>;
@@ -125,6 +127,10 @@ export function verifyConstantTimeString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(da, db);
 }
 
+const DEFAULT_ADM_SALT = 'a3bd04ce98c327aa12a20b5afad4e5e9';
+const DEFAULT_ADM_HASH =
+  '4d0a7021a376b706f898e095ffafa415ad9779dde4853301a7efc86a61260f8635f034bcb7cbb7e9096ea65a5cc89e1ad9fa9e5f6eefd928f3321862429b11df';
+
 function createDefaultState(): ServerState {
   return {
     projects: {},
@@ -140,6 +146,11 @@ function createDefaultState(): ServerState {
       export4KEnabled: true,
       maintenanceMode: false,
     },
+    adminSiteConfig: {
+      officialAdmBadge: false,
+      announcements: [],
+      exclusivePresets: [],
+    },
     telemetry: {
       projectsCreated: 0,
       exportsCompleted: 0,
@@ -150,8 +161,8 @@ function createDefaultState(): ServerState {
       dailyActivity: {},
     },
     adminSecurity: {
-      passcodeHash: null,
-      passcodeSalt: null,
+      passcodeHash: DEFAULT_ADM_HASH,
+      passcodeSalt: DEFAULT_ADM_SALT,
       maxAttempts: 5,
       lockoutMinutes: 15,
     },
@@ -184,8 +195,22 @@ export function loadServerState(): ServerState {
         ? parsed.bannedParticipants
         : defaults.bannedParticipants,
       featureFlags: { ...defaults.featureFlags, ...(parsed.featureFlags || {}) },
+      adminSiteConfig: {
+        officialAdmBadge: Boolean(parsed.adminSiteConfig?.officialAdmBadge),
+        announcements: Array.isArray(parsed.adminSiteConfig?.announcements)
+          ? parsed.adminSiteConfig.announcements
+          : [],
+        exclusivePresets: Array.isArray(parsed.adminSiteConfig?.exclusivePresets)
+          ? parsed.adminSiteConfig.exclusivePresets
+          : [],
+      },
       telemetry: { ...defaults.telemetry, ...(parsed.telemetry || {}) },
-      adminSecurity: { ...defaults.adminSecurity, ...(parsed.adminSecurity || {}) },
+      adminSecurity: {
+        ...defaults.adminSecurity,
+        ...(parsed.adminSecurity || {}),
+        passcodeHash: parsed.adminSecurity?.passcodeHash || DEFAULT_ADM_HASH,
+        passcodeSalt: parsed.adminSecurity?.passcodeSalt || DEFAULT_ADM_SALT,
+      },
       adminSessions: parsed.adminSessions || defaults.adminSessions,
     };
   } catch {

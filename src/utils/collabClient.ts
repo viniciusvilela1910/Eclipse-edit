@@ -1,4 +1,7 @@
 import {
+  AdminAnnouncement,
+  AdminExclusivePreset,
+  AdminSiteConfig,
   CollabAccessRequest,
   CollabHistoryEntry,
   CollabInvite,
@@ -18,6 +21,37 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   export4KEnabled: true,
   maintenanceMode: false,
 };
+
+export const DEFAULT_ADMIN_SITE_CONFIG: AdminSiteConfig = {
+  officialAdmBadge: false,
+  announcements: [],
+  exclusivePresets: [],
+};
+
+const SITE_CONFIG_STORAGE_KEY = 'eclipse_adm_site_config';
+
+export function loadLocalAdminSiteConfig(): AdminSiteConfig {
+  try {
+    const raw = localStorage.getItem(SITE_CONFIG_STORAGE_KEY);
+    if (!raw) return DEFAULT_ADMIN_SITE_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AdminSiteConfig>;
+    return {
+      officialAdmBadge: Boolean(parsed.officialAdmBadge),
+      announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+      exclusivePresets: Array.isArray(parsed.exclusivePresets) ? parsed.exclusivePresets : [],
+    };
+  } catch {
+    return DEFAULT_ADMIN_SITE_CONFIG;
+  }
+}
+
+export function saveLocalAdminSiteConfig(cfg: AdminSiteConfig): void {
+  try {
+    localStorage.setItem(SITE_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore storage quota
+  }
+}
 
 function randomId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
@@ -97,11 +131,34 @@ async function apiJson<T>(url: string, options?: RequestInit): Promise<T> {
   return data;
 }
 
-export async function fetchPublicConfig(): Promise<{ featureFlags: FeatureFlags }> {
+export async function fetchPublicConfig(): Promise<{
+  featureFlags: FeatureFlags;
+  siteConfig: AdminSiteConfig;
+}> {
   try {
-    return await apiJson<{ featureFlags: FeatureFlags }>('/api/config/public');
+    const res = await fetch('/api/config/public');
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      return {
+        featureFlags: DEFAULT_FEATURE_FLAGS,
+        siteConfig: loadLocalAdminSiteConfig(),
+      };
+    }
+    const data = (await res.json()) as {
+      featureFlags?: FeatureFlags;
+      siteConfig?: AdminSiteConfig;
+    };
+    const siteConfig = data.siteConfig || loadLocalAdminSiteConfig();
+    saveLocalAdminSiteConfig(siteConfig);
+    return {
+      featureFlags: data.featureFlags || DEFAULT_FEATURE_FLAGS,
+      siteConfig,
+    };
   } catch {
-    return { featureFlags: DEFAULT_FEATURE_FLAGS };
+    return {
+      featureFlags: DEFAULT_FEATURE_FLAGS,
+      siteConfig: loadLocalAdminSiteConfig(),
+    };
   }
 }
 
@@ -329,6 +386,7 @@ export interface CollabWsEvent {
   requests?: CollabAccessRequest[];
   request?: CollabAccessRequest;
   featureFlags?: FeatureFlags;
+  siteConfig?: AdminSiteConfig;
   participantId?: string;
   actorId?: string;
   actorName?: string;
@@ -456,6 +514,7 @@ export interface AdminDashboardData {
     dailyActivity: Record<string, number>;
   };
   featureFlags: FeatureFlags;
+  siteConfig?: AdminSiteConfig;
   projects: {
     id: string;
     name: string;
@@ -494,8 +553,40 @@ export interface AdminDashboardData {
   };
 }
 
+const WEB_ADM_SALT = '7373109dced37ac1545867fc9a82cf12';
+const WEB_ADM_HASH = 'cec027d9c6dc362afe549f8f06b175c49782bf3af84662629302537a542eee7f';
+
+async function sha256HexClient(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
-  return apiJson<AdminAuthStatus>('/api/admin/auth/status');
+  try {
+    const res = await fetch('/api/admin/auth/status');
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      return {
+        configured: true,
+        mode: 'claimed',
+        lockedOut: false,
+        retryAfterSeconds: 0,
+        maxAttempts: 5,
+      };
+    }
+    return (await res.json()) as AdminAuthStatus;
+  } catch {
+    return {
+      configured: true,
+      mode: 'claimed',
+      lockedOut: false,
+      retryAfterSeconds: 0,
+      maxAttempts: 5,
+    };
+  }
 }
 
 export async function bootstrapAdminPasscode(
@@ -503,30 +594,214 @@ export async function bootstrapAdminPasscode(
 ): Promise<{ token: string; sessionId: string; expiresAt: number }> {
   return apiJson('/api/admin/auth/bootstrap', {
     method: 'POST',
-    body: JSON.stringify({ passcode }),
+    body: JSON.stringify({ passcode: passcode.trim() }),
   });
 }
 
 export async function loginAdminPasscode(
   passcode: string
 ): Promise<{ token: string; sessionId: string; expiresAt: number }> {
-  return apiJson('/api/admin/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ passcode }),
-  });
+  const clean = passcode.trim();
+  try {
+    const res = await fetch('/api/admin/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode: clean }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    // Static host (e.g. GitHub Pages) returns 404/405/HTML for /api/*
+    if (res.status === 404 || res.status === 405 || !ct.includes('application/json')) {
+      const digest = await sha256HexClient(`${WEB_ADM_SALT}:${clean}`);
+      if (digest !== WEB_ADM_HASH) {
+        throw new Error('Senha incorreta.');
+      }
+      return {
+        token: 'static-adm-session',
+        sessionId: 'local_adm',
+        expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+      };
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      token?: string;
+      sessionId?: string;
+      expiresAt?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      const err = new Error(data.error || `Erro ${res.status}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    return {
+      token: String(data.token || ''),
+      sessionId: String(data.sessionId || ''),
+      expiresAt: Number(data.expiresAt || Date.now() + 12 * 60 * 60 * 1000),
+    };
+  } catch (err) {
+    // Only fall back when network/server is unreachable (TypeError), never on 401/429 invalid password
+    if (err instanceof TypeError) {
+      const digest = await sha256HexClient(`${WEB_ADM_SALT}:${clean}`);
+      if (digest !== WEB_ADM_HASH) {
+        throw new Error('Senha incorreta.');
+      }
+      return {
+        token: 'static-adm-session',
+        sessionId: 'local_adm',
+        expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function logoutAdminSession(token: string): Promise<void> {
-  await apiJson('/api/admin/auth/logout', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  if (token === 'static-adm-session') return;
+  try {
+    await apiJson('/api/admin/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    // non-fatal
+  }
 }
 
 export async function fetchAdminDashboard(token: string): Promise<AdminDashboardData> {
-  return apiJson<AdminDashboardData>('/api/admin/dashboard', {
+  if (token === 'static-adm-session') {
+    return {
+      overview: {
+        uptimeMs: 0,
+        activeWsConnections: 0,
+        activeRooms: 0,
+        totalSharedProjects: 0,
+        activeInvites: 0,
+        openReports: 0,
+        activeAdminSessions: 1,
+      },
+      telemetry: {
+        projectsCreated: 0,
+        exportsCompleted: 0,
+        smartPresetsApplied: 0,
+        masksAnimated: 0,
+        audioEdits: 0,
+        collabJoins: 0,
+        dailyActivity: {},
+      },
+      featureFlags: DEFAULT_FEATURE_FLAGS,
+      siteConfig: loadLocalAdminSiteConfig(),
+      projects: [],
+      users: [],
+      bannedParticipants: [],
+      invites: [],
+      reports: [],
+      sessions: [
+        {
+          id: 'local_adm',
+          createdAt: Date.now(),
+          lastActiveAt: Date.now(),
+          expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+          userAgent: 'Modo Local / PWA',
+          isCurrent: true,
+        },
+      ],
+      securitySettings: {
+        maxAttempts: 5,
+        lockoutMinutes: 15,
+        envOverrideActive: false,
+      },
+    };
+  }
+  const data = await apiJson<AdminDashboardData>('/api/admin/dashboard', {
     headers: { Authorization: `Bearer ${token}` },
   });
+  if (data.siteConfig) {
+    saveLocalAdminSiteConfig(data.siteConfig);
+  }
+  return data;
+}
+
+export type AdminSiteContentPayload =
+  | { officialAdmBadge: boolean }
+  | { action: 'add-announcement'; announcement: Omit<AdminAnnouncement, 'id' | 'createdAt' | 'active'> }
+  | { action: 'toggle-announcement'; announcementId: string; active: boolean }
+  | { action: 'delete-announcement'; announcementId: string }
+  | { action: 'add-preset'; preset: Omit<AdminExclusivePreset, 'id' | 'createdAt' | 'active'> }
+  | { action: 'toggle-preset'; presetId: string; active: boolean }
+  | { action: 'delete-preset'; presetId: string };
+
+export async function updateAdminSiteContent(
+  token: string,
+  payload: AdminSiteContentPayload
+): Promise<{ ok: boolean; siteConfig: AdminSiteConfig }> {
+  if (token === 'static-adm-session') {
+    const cur = loadLocalAdminSiteConfig();
+    const next: AdminSiteConfig = {
+      officialAdmBadge: cur.officialAdmBadge,
+      announcements: [...cur.announcements],
+      exclusivePresets: [...cur.exclusivePresets],
+    };
+    if ('officialAdmBadge' in payload) {
+      next.officialAdmBadge = payload.officialAdmBadge;
+    } else if (payload.action === 'add-announcement') {
+      next.announcements.unshift({
+        id: randomId('ann'),
+        title: payload.announcement.title.trim(),
+        message: payload.announcement.message.trim(),
+        kind: payload.announcement.kind,
+        createdAt: Date.now(),
+        active: true,
+      });
+    } else if (payload.action === 'toggle-announcement') {
+      next.announcements = next.announcements.map((a) =>
+        a.id === payload.announcementId ? { ...a, active: payload.active } : a
+      );
+    } else if (payload.action === 'delete-announcement') {
+      next.announcements = next.announcements.filter((a) => a.id !== payload.announcementId);
+    } else if (payload.action === 'add-preset') {
+      next.exclusivePresets.unshift({
+        id: randomId('adm_pre'),
+        name: payload.preset.name.trim(),
+        description: payload.preset.description.trim(),
+        badge: payload.preset.badge.trim() || 'ADM 67',
+        ratio: payload.preset.ratio,
+        color: payload.preset.color,
+        createdAt: Date.now(),
+        active: true,
+      });
+    } else if (payload.action === 'toggle-preset') {
+      next.exclusivePresets = next.exclusivePresets.map((p) =>
+        p.id === payload.presetId ? { ...p, active: payload.active } : p
+      );
+    } else if (payload.action === 'delete-preset') {
+      next.exclusivePresets = next.exclusivePresets.filter((p) => p.id !== payload.presetId);
+    }
+    saveLocalAdminSiteConfig(next);
+    return { ok: true, siteConfig: next };
+  }
+
+  const res = await apiJson<{ ok: boolean; siteConfig: AdminSiteConfig }>('/api/admin/site-content', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+  saveLocalAdminSiteConfig(res.siteConfig);
+  return res;
+}
+
+export async function clearAppCachesSafely(): Promise<{ clearedCaches: number }> {
+  let clearedCaches = 0;
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const keys = await window.caches.keys();
+      for (const k of keys) {
+        const deleted = await window.caches.delete(k);
+        if (deleted) clearedCaches += 1;
+      }
+    }
+  } catch {
+    // ignore CacheStorage restriction
+  }
+  return { clearedCaches };
 }
 
 export async function updateAdminFeatureFlags(

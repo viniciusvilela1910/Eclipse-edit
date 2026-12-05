@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Check,
   ChevronRight,
   Copy,
@@ -8,6 +9,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Layers,
+  Megaphone,
   Plus,
   Scissors,
   Search,
@@ -17,14 +19,21 @@ import {
   X,
 } from 'lucide-react';
 import { ASPECT_RATIOS, BUILTIN_BACKGROUNDS } from '../data/libraries';
-import { AspectRatioId, Project } from '../types/editor';
+import {
+  AdminExclusivePreset,
+  AdminSiteConfig,
+  AspectRatioId,
+  Project,
+} from '../types/editor';
 import { formatTimecode, getProjectDuration } from '../utils/projectHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeStudioProps {
   drafts: Project[];
   maintenanceMode?: boolean;
+  siteConfig?: AdminSiteConfig;
   onTriggerSecretAdmin?: () => void;
+  onLaunchExclusivePreset?: (preset: AdminExclusivePreset) => void;
   onCreateProject: (
     name: string,
     aspectRatio: AspectRatioId,
@@ -182,7 +191,9 @@ const TemplatesTabSvg: React.FC = () => (
 export const HomeStudio: React.FC<HomeStudioProps> = ({
   drafts,
   maintenanceMode = false,
+  siteConfig,
   onTriggerSecretAdmin,
+  onLaunchExclusivePreset,
   onCreateProject,
   onOpenProject,
   onDuplicateProject,
@@ -194,6 +205,7 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
   const [showSearchBar, setShowSearchBar] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showProInfoModal, setShowProInfoModal] = useState(false);
+  const [dismissedAnnIds, setDismissedAnnIds] = useState<string[]>([]);
 
   const [projectName, setProjectName] = useState('Meu Edit Pro');
   const [selectedRatio, setSelectedRatio] = useState<AspectRatioId>('9:16');
@@ -206,23 +218,39 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
   const quickPhotoInputRef = useRef<HTMLInputElement>(null);
   const draftsStripRef = useRef<HTMLDivElement>(null);
 
-  // Discrete 5-consecutive-taps counter for Admin access
+  // Discrete 5-consecutive-taps in 3s on empty background space of the "Eu" tab
   const secretTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
-  const registerSecretTap = () => {
+  const handleProfileEmptyBgTap = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, label, [data-profile-card]')) {
+      return;
+    }
     const now = Date.now();
-    if (now - secretTapRef.current.lastTs > 2500) {
+    if (now - secretTapRef.current.lastTs > 3000) {
       secretTapRef.current = { count: 1, lastTs: now };
-    } else {
-      secretTapRef.current = { count: secretTapRef.current.count + 1, lastTs: now };
+      return;
     }
-    if (secretTapRef.current.count >= 5) {
+    const nextCount = secretTapRef.current.count + 1;
+    if (nextCount >= 5) {
       secretTapRef.current = { count: 0, lastTs: 0 };
-      setShowProInfoModal(false);
       onTriggerSecretAdmin?.();
-      return true;
+    } else {
+      secretTapRef.current = { count: nextCount, lastTs: now };
     }
-    return false;
   };
+
+  const activeAnnouncements = useMemo(
+    () =>
+      (siteConfig?.announcements || []).filter(
+        (a) => a.active && !dismissedAnnIds.includes(a.id)
+      ),
+    [siteConfig?.announcements, dismissedAnnIds]
+  );
+
+  const activeExclusivePresets = useMemo(
+    () => (siteConfig?.exclusivePresets || []).filter((p) => p.active),
+    [siteConfig?.exclusivePresets]
+  );
 
   const handleOpenNewProject = (ratio: AspectRatioId = '9:16') => {
     setProjectName(`Edit ${drafts.length + 1}`);
@@ -340,14 +368,9 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
         </span>
       </div>
 
-      {/* Corner Credits: @devid yamal, @neymel melhores editores (discrete 5-tap target) */}
-      <div className="fixed bottom-16 right-3 sm:right-5 z-20 select-none text-right">
-        <p
-          onClick={() => {
-            registerSecretTap();
-          }}
-          className="text-[11px] sm:text-xs font-semibold tracking-wide text-[#0E7490]/85 bg-[#F4FDFF]/75 backdrop-blur-xs px-2 py-0.5 rounded-md"
-        >
+      {/* Corner Credits: @devid yamal, @neymel melhores editores */}
+      <div className="fixed bottom-16 right-3 sm:right-5 z-20 select-none text-right pointer-events-none">
+        <p className="text-[11px] sm:text-xs font-semibold tracking-wide text-[#0E7490]/85 bg-[#F4FDFF]/75 backdrop-blur-xs px-2 py-0.5 rounded-md">
           <span className="text-[#0891B2] font-bold">@devid yamal</span>
           <span className="text-slate-400">, </span>
           <span className="text-[#06B6D4] font-bold">@neymel</span>
@@ -380,10 +403,7 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
               {/* Hero Top Floating Bar */}
               <div className="flex items-center justify-between gap-2">
                 <button
-                  onClick={() => {
-                    const triggered = registerSecretTap();
-                    if (!triggered) setShowProInfoModal(true);
-                  }}
+                  onClick={() => setShowProInfoModal(true)}
                   className="min-h-[38px] max-w-[82%] inline-flex items-center gap-2 rounded-full bg-[#051B24]/45 backdrop-blur-md border border-white/20 px-3.5 py-1.5 text-left text-xs font-medium text-white hover:bg-[#051B24]/60 transition cursor-pointer"
                 >
                   <CyanGemSvg />
@@ -559,6 +579,81 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
                 <ChevronRight className="w-5 h-5" />
               </button>
             </div>
+
+            {/* PUBLISHED ADM ANNOUNCEMENTS & EXCLUSIVE PRESETS */}
+            {(activeAnnouncements.length > 0 || activeExclusivePresets.length > 0) && (
+              <section className="space-y-3">
+                {activeAnnouncements.map((ann) => (
+                  <div
+                    key={ann.id}
+                    className="rounded-2xl border border-[#67E8F9] bg-white/95 backdrop-blur-sm p-3.5 shadow-sm flex items-start justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-[#0891B2]/15 text-[#0891B2] flex items-center justify-center shrink-0">
+                        <Megaphone className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-[#0891B2] text-white text-[10px] font-extrabold uppercase">
+                            {ann.kind}
+                          </span>
+                          <span className="text-xs font-extrabold text-[#042430] truncate">
+                            {ann.title}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#0E7490] mt-1 leading-relaxed">{ann.message}</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setDismissedAnnIds((prev) => [...prev, ann.id])}
+                      className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                      aria-label="Dispensar aviso"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+
+                {activeExclusivePresets.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#083344] flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-[#0891B2]" />
+                        Presets Exclusivos Oficiais
+                      </h2>
+                    </div>
+                    <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                      {activeExclusivePresets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          onClick={() => {
+                            if (onLaunchExclusivePreset) {
+                              onLaunchExclusivePreset(preset);
+                            } else {
+                              handleOpenNewProject(preset.ratio);
+                            }
+                          }}
+                          className="min-w-[200px] max-w-[230px] rounded-2xl border border-[#67E8F9] bg-gradient-to-br from-[#062836] to-[#0891B2] p-3.5 text-left text-white shrink-0 hover:brightness-110 transition cursor-pointer shadow-sm"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="px-2 py-0.5 rounded bg-[#00E5EE] text-[#042430] text-[10px] font-black">
+                              {preset.badge}
+                            </span>
+                            <span className="text-[10px] font-mono-tabular text-cyan-100">
+                              {preset.ratio}
+                            </span>
+                          </div>
+                          <div className="text-sm font-extrabold mt-2 truncate">{preset.name}</div>
+                          <p className="text-[11px] text-cyan-100/90 mt-0.5 line-clamp-2">
+                            {preset.description}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* 4. 3-COLUMN STUDIO TOOLS SHORTCUT GRID (Clean Dark Icons + Centered Labels on Cyan-White) */}
             <section className="pt-2 pb-4">
@@ -830,17 +925,31 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
         </main>
       )}
 
-      {/* TAB: PERFIL / APP PWA */}
+      {/* TAB: PERFIL / APP PWA ("Eu") */}
       {activeTab === 'perfil' && (
-        <main className="relative z-10 flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-          <div className="rounded-2xl border border-[#A5F3FC] bg-white/90 p-5 flex items-center justify-between gap-4">
+        <main
+          onClick={handleProfileEmptyBgTap}
+          className="relative z-10 flex-1 min-h-[calc(100dvh-56px)] max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5"
+        >
+          <div
+            data-profile-card
+            className="rounded-2xl border border-[#A5F3FC] bg-white/90 p-5 flex items-center justify-between gap-4 flex-wrap"
+          >
             <div className="flex items-center gap-3.5">
               <img src="./icon-192.png" alt="Eclipse Edit" className="w-14 h-14 rounded-2xl shadow-sm" />
               <div>
-                <h1 className="font-display text-xl font-extrabold text-[#042430]">
-                  Eclipse Edit
-                </h1>
-                <p className="text-xs text-[#0891B2] font-semibold">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="font-display text-xl font-extrabold text-[#042430]">
+                    Eclipse Edit
+                  </h1>
+                  {siteConfig?.officialAdmBadge && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-gradient-to-r from-[#7F1D1D] to-[#EF4444] text-white text-[10px] font-extrabold tracking-wide shadow-sm">
+                      <Award className="w-3 h-3" />
+                      Criador / ADM Oficial
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#0891B2] font-semibold mt-0.5">
                   100% Gratuito · Sem marca d&apos;água
                 </p>
               </div>
@@ -848,7 +957,10 @@ export const HomeStudio: React.FC<HomeStudioProps> = ({
             <PWAInstallButton />
           </div>
 
-          <div className="rounded-2xl border border-[#A5F3FC] bg-white/90 p-5 space-y-2">
+          <div
+            data-profile-card
+            className="rounded-2xl border border-[#A5F3FC] bg-white/90 p-5 space-y-2"
+          >
             <h2 className="text-sm font-bold text-[#091418]">Créditos do Estúdio</h2>
             <p className="text-sm font-semibold text-[#0891B2]">
               @devid yamal, @neymel melhores editores
